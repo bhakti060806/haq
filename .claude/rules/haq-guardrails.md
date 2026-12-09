@@ -1,0 +1,7 @@
+# Haq Domain, Privacy & Routing Guardrails
+
+1. **Zero Sensitive Identifiers:** Never create database columns, API fields, voice prompts, or seed fixtures containing Aadhaar numbers, full bank account numbers, PINs, or OTPs. Use 6-digit PPO/Application references (e.g., `408219`) and masked phone numbers (`XXXXXX4821`). Apply a regex redaction filter on call transcripts to strip any accidentally spoken 10–12 digit numbers, and purge raw call audio immediately after processing.
+2. **No Government Portal Scraping:** Never write scripts that automate logins or bypass CAPTCHAs on `sas.mahait.org`, `aaplesarkar.mahaonline.gov.in`, `mahadbt.maharashtra.gov.in`, or `pfms.nic.in`. Only provide direct external URL launchers for human CSC operators.
+3. **Transparent Sandbox Labeling:** Label all simulated registry lookups clearly in the UI and backend as `SJSA / PFMS Sandbox Adapter`, distinguishing `Registry Lookup` matches from `Symptom Triage` fallbacks.
+4. **Single-Counter Routing:** Route every diagnosed case to **either** `BANK` (NPCI DBT mapper inactive, merged bank IFSC invalid, account dormancy) **or** `CSC` (lapsed annual life certificate, e-KYC, sanction/UDID hold, or `LOW_CONFIDENCE` escalation)—never both blindly.
+5. **Stage Reliability Fallback:** Alongside live telephony webhooks (Exotel/Twilio), provide a Browser WebRTC/Mic demo mode so the full Marathi/Hindi voice triage -> real SMS slip -> live dashboard update works reliably on stage regardless of auditorium cellular signal.
