@@ -1,0 +1,32 @@
+{
+  "_source": "docs/RESEARCH_NOTEBOOK.md §3 PSU Bank Merger Lookup Rules",
+  "mergers": {
+    "Dena Bank": "Bank of Baroda",
+    "Vijaya Bank": "Bank of Baroda",
+    "Syndicate Bank": "Canara Bank",
+    "Allahabad Bank": "Indian Bank",
+    "Oriental Bank of Commerce": "Punjab National Bank",
+    "United Bank of India": "Punjab National Bank",
+    "Andhra Bank": "Union Bank of India",
+    "Corporation Bank": "Union Bank of India"
+  },
+  "aliases": {
+    "Dena Bank": ["dena", "देना"],
+    "Vijaya Bank": ["vijaya", "विजया"],
+    "Syndicate Bank": ["syndicate", "सिंडिकेट"],
+    "Allahabad Bank": ["allahabad", "इलाहाबाद", "अलाहाबाद"],
+    "Oriental Bank of Commerce": ["oriental", "obc", "ओरिएंटल"],
+    "United Bank of India": ["united bank", "युनायटेड", "यूनाइटेड"],
+    "Andhra Bank": ["andhra", "आंध्र"],
+    "Corporation Bank": ["corporation", "कॉर्पोरेशन", "कार्पोरेशन"],
+    "Bank of Baroda": ["baroda", "bob", "बडोदा", "बड़ौदा"],
+    "Canara Bank": ["canara", "कॅनरा", "केनरा"],
+    "Indian Bank": ["indian bank", "इंडियन बँक", "इंडियन बैंक"],
+    "Punjab National Bank": ["pnb", "punjab national", "पंजाब नॅशनल", "पंजाब नेशनल"],
+    "Union Bank of India": ["union bank", "युनियन", "यूनियन"],
+    "State Bank of India": ["sbi", "state bank", "स्टेट बँक", "स्टेट बैंक", "एसबीआय", "एसबीआई"],
+    "Bank of Maharashtra": ["bank of maharashtra", "महाराष्ट्र बँक", "बँक ऑफ महाराष्ट्र"],
+    "India Post Payments Bank": ["post", "ippb", "पोस्ट", "डाक"],
+    "District Central Co-operative Bank": ["jilha bank", "district bank", "जिल्हा बँक", "सहकारी बँक", "जिला बैंक"]
+  }
+}

@@ -5,3 +5,8 @@ dist
 playwright-report
 test-results
 *.log
+.venv
+__pycache__
+*.db
+haq.db
+.pytest_cache

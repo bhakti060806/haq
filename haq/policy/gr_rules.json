@@ -1,0 +1,60 @@
+{
+  "_source": "docs/RESEARCH_NOTEBOOK.md §3 Failure Mode & Routing Matrix",
+  "_review": "TODO(native-review): Marathi/Hindi strings need native-speaker review before field use.",
+  "schemes": {
+    "SGNAY": {"name_mr": "संजय गांधी निराधार अनुदान योजना", "name_hi": "संजय गांधी निराधार अनुदान योजना", "name_en": "Sanjay Gandhi Niradhar Anudan Yojana"},
+    "SHRAVANBAL": {"name_mr": "श्रावणबाळ सेवा राज्य निवृत्तिवेतन योजना", "name_hi": "श्रावणबाल सेवा राज्य निवृत्तिवेतन योजना", "name_en": "Shravanbal Seva Rajya Nivruttivetan Yojana"}
+  },
+  "rules": {
+    "RULE_01_NPCI": {
+      "cause_mr": "बहुधा बँक खात्याचे NPCI DBT मॅपिंग बंद आहे किंवा दुसऱ्या खात्याकडे गेले आहे.",
+      "cause_hi": "शायद बैंक खाते की NPCI DBT मैपिंग बंद है या दूसरे खाते पर चली गई है।",
+      "cause_en": "Likely cause: bank KYC is done, but the NPCI DBT mapping is inactive or moved to another account.",
+      "destination_mr": "तुमची बँक शाखा",
+      "documents_mr": "पासबुक, आधार कार्ड, नोंदणीकृत मोबाईल",
+      "clerk_instruction_mr": "कृपया NPCI DBT मॅपर स्थिती तपासा व हे खाते DBT साठी सक्रिय करा",
+      "clerk_instruction_en": "Please check NPCI DBT mapper status and re-seed this account for DBT.",
+      "gr_ref": null
+    },
+    "RULE_02_MERGER_DORMANT": {
+      "cause_mr": "बहुधा बँक विलीनीकरणानंतर जुना IFSC कोड किंवा बंद (निष्क्रिय) खात्यामुळे पैसे परत गेले.",
+      "cause_hi": "शायद बैंक विलय के बाद पुराने IFSC कोड या निष्क्रिय खाते के कारण पैसा वापस गया।",
+      "cause_en": "Likely cause: payment bounced due to an old IFSC after a bank merger, or a dormant account.",
+      "destination_mr": "तुमची बँक शाखा",
+      "documents_mr": "पासबुक, आधार कार्ड",
+      "clerk_instruction_mr": "कृपया नवीन IFSC अद्ययावत करा व निष्क्रिय खाते पुन्हा सुरू करा",
+      "clerk_instruction_en": "Please update the post-merger IFSC and reactivate the account if dormant.",
+      "gr_ref": null
+    },
+    "RULE_03_LIFE_CERT": {
+      "cause_mr": "बहुधा वार्षिक हयात प्रमाणपत्र (जीवन प्रमाणपत्र) नूतनीकरण बाकी असल्याने पेन्शन थांबली.",
+      "cause_hi": "शायद सालाना जीवन प्रमाण पत्र का नवीनीकरण बाकी होने से पेंशन रुकी है।",
+      "cause_en": "Likely cause: pension paused because the annual life certificate renewal is overdue.",
+      "destination_mr": "जवळचे CSC / महा ई-सेवा केंद्र",
+      "documents_mr": "पासबुक, आधार कार्ड, PPO क्रमांक, लिंक मोबाईल",
+      "clerk_instruction_mr": "कृपया हयात प्रमाणपत्र (बायोमेट्रिक/फेस) नूतनीकरण करा",
+      "clerk_instruction_en": "Please renew the annual life certificate (biometric/face authentication).",
+      "gr_ref": null
+    },
+    "RULE_04_SANCTION_UDID": {
+      "cause_mr": "बहुधा तहसील/कोषागार स्तरावर मंजुरी थांबली आहे किंवा UDID कार्डसारखा कागद बाकी आहे.",
+      "cause_hi": "शायद तहसील/कोषागार स्तर पर मंज़ूरी रुकी है या UDID कार्ड जैसा दस्तावेज़ बाकी है।",
+      "cause_en": "Likely cause: a hold at Tehsil/Treasury level or a missing category document such as the UDID card.",
+      "destination_mr": "जवळचे CSC / महा ई-सेवा केंद्र",
+      "documents_mr": "पासबुक, आधार कार्ड, PPO क्रमांक, UDID/वयाचा दाखला",
+      "clerk_instruction_mr": "कृपया sas.mahait.org वर स्थिती तपासा व आपले सरकार तक्रार नोंदवा",
+      "clerk_instruction_en": "Please check status on sas.mahait.org and file an Aaple Sarkar grievance.",
+      "gr_ref": "GR 27 Mar 2026 (UDID mandatory for ₹2,500 disability rate); GR 15 Sep 2025 (rates)"
+    },
+    "RULE_05_OOD_ESCALATE": {
+      "cause_mr": "नक्की कारण कळले नाही; केंद्र चालक तुमची माहिती तपासतील.",
+      "cause_hi": "सही कारण पता नहीं चला; केंद्र संचालक आपकी जानकारी जाँचेंगे।",
+      "cause_en": "Likely cause unclear: a CSC operator will review your case without guessing.",
+      "destination_mr": "जवळचे CSC / महा ई-सेवा केंद्र",
+      "documents_mr": "पासबुक, आधार कार्ड, PPO क्रमांक, लिंक मोबाईल",
+      "clerk_instruction_mr": "LOW_CONFIDENCE: कृपया sas.mahait.org व PFMS वर स्थिती तपासा",
+      "clerk_instruction_en": "LOW_CONFIDENCE: please verify status on sas.mahait.org and PFMS.",
+      "gr_ref": null
+    }
+  }
+}

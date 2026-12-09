@@ -1,29 +1,15 @@
-# Design Decisions (`DECISIONS.md`)
+# Design Decisions (Finale)
 
-1. **Confidence `0` vs `< 0.4` (noise):**
-   - *Ambiguity:* Section 4 notes Web Speech can report `0`, `null`, or missing confidence (treat as `"medium"`), whereas Section 9 sets `< 0.4` as noise.
-   - *Decision:* Treat `null`, `undefined`, `NaN`, and exact `0` as `"medium"` (confirm before acting), while `0 < confidence < 0.4` (such as simulated `0.2`) triggers the noise ladder.
+Round 1 decisions live in `archive/round1/DECISIONS.md`. Carried forward: confidence `0`/missing = medium (confirm before acting); echo-discrimination thresholds; `में` excluded from Hindi markers.
 
-2. **S4 one-time demonstration line:**
-   - *Decision:* `"This is a demonstration."` (`demo`) is spoken once per session on first entry to `S4_CHECKING` (`hasSpokenDemo` flag).
-
-3. **S7 complaint recording in keypad mode:**
-   - *Decision:* When in `S7_RECORD` with keypad mode active, offer `"Send without recording"` (`KEYPAD_SKIP_RECORDING`) to move straight to `S8_READBACK` with an empty `"In your words"` section.
-
-4. **Deterministic reference IDs (`HQ-2026-XXXX`):**
-   - *Decision:* Generate the 4-digit suffix using the engine's injected `random()` source so unit and E2E tests are deterministic.
-
-5. **Echo barge-in discrimination (`isEchoTranscript`):**
-   - *Decision:* Require at least 4 tokens and `>= 50%` coverage of Haq's currently spoken tokens (or exact match) before discarding a transcript as speaker echo. This prevents short valid answers like `"widow pension"` from being discarded when Haq asked `"Which pension? Old-age, widow, or disability?"`.
-
-6. **Language detection marker `"में"`:**
-   - *Decision:* Exclude `"में"` from `HINDI_MARKERS` (following Section 8's explicit marker list) so mixed sentences like `"pension आला नाही, bank में problem है"` resolve cleanly to `"mr-IN"` (`आला`, `नाही` vs `है`) instead of tying.
-
-7. **Grievance 3-sentence template punctuation:**
-   - *Decision:* Strip trailing sentence punctuation from `{cause}` when formatting `grievanceLine3Restore` / `grievanceLine3Start` so every generated grievance in EN, HI, and MR has strictly 3 sentences, each under 15 words.
-
-8. **Self-hosted Devanagari font:**
-   - *Decision:* Bundle `@fontsource/noto-sans-devanagari` (400/600/700) via Vite rather than fetching from external CDNs so Devanagari renders offline and over strict CSP.
-
-9. **Local vs CI Playwright browser binary:**
-   - *Decision:* Use `channel: "chrome"` locally when `CI` is unset and default Playwright bundled Chromium in CI, avoiding network download issues in restricted environments while remaining standard in GitHub Actions.
+1. **Same-destination multi-rule fires stay HIGH.** If RULE_01 + RULE_02 (both BANK) or RULE_03 + RULE_04 (both CSC) fire, routing is unambiguous, so the lead rule is chosen by priority `04 > 03 > 01 > 02` and confidence stays HIGH. Rules pointing to *different* destinations → RULE_05 / LOW / CSC.
+2. **LOW confidence always routes to CSC** (RULE_05), per guardrail 4. Low slot confidence (< 0.6) on a trigger slot or OOD score ≥ 0.5 forces LOW.
+3. **Registry record with status `OK`** falls through to symptom triage; the ticket keeps `SANDBOX_REGISTRY_MATCH` as source because the caller was identified.
+4. **"Last year" life certificate = 13 months** (slot confidence 0.7): in Dec 2026 any date in 2025 is ≥ 12 months.
+5. **Wasted Trips Avoided** = HIGH-confidence tickets whose single-destination slip was sent.
+6. **Day-7 "No" on a BANK ticket** re-routes the ticket to CSC with status `CSC_PRIORITY_ESCALATED` (sequential, audited — not "both counters").
+7. **Shared-phone SMS_ONLY slips** omit bank/branch names; cause, documents and Day-7 date remain.
+8. **Contact vault.** A masked number can't be dialled, so the E.164 number is Fernet-encrypted in `contact_vault` (key `HAQ_VAULT_KEY`); never returned by the API. Without a key, an ephemeral per-process key is used (dev only).
+9. **Golden suite runs the lexicon extractor** so it is deterministic and offline; the live Claude extractor test is opt-in (`uv run pytest -m llm`). The LLM path falls back to the lexicon on any error.
+10. **Grievance drafts are template-rendered**, never free LLM text, so no invented rules or payment promises.
+11. **Sandbox phone numbers** use the `90000xxxxx` range and are clearly synthetic.
