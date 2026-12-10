@@ -62,6 +62,10 @@ def extract(turns: list[tuple[str, str]], client: anthropic.Anthropic | None = N
     s = resp.parsed_output
     if s is None:
         raise ValueError(f"no structured output (stop_reason={resp.stop_reason})")
+    return to_profile(s, "LLM")
+
+
+def to_profile(s: LlmSlots, extractor: str) -> SymptomProfile:
     p = SymptomProfile(
         scheme=s.scheme,
         stalled_months=s.stalled_months,
@@ -74,7 +78,7 @@ def extract(turns: list[tuple[str, str]], client: anthropic.Anthropic | None = N
         never_received=s.never_received,
         slot_confidence={c.slot: c.confidence for c in s.slot_confidence},
         ood_signals=list(s.ood_signals),
-        extractor="LLM",
+        extractor=extractor,
     )
     # Merger check stays symbolic: canonicalise the spoken bank name ourselves.
     if s.bank_mentioned and (bank := canonical_bank(s.bank_mentioned)):

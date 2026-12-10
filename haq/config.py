@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DATA_MODE_LABEL = "SJSA / PFMS Sandbox Adapter"
@@ -16,9 +17,16 @@ class Settings(BaseSettings):
     # HMAC secret for phone hashing and Fernet key for the contact vault.
     phone_hash_secret: str = "dev-only-not-a-secret"
     vault_key: str | None = None
-    # "lexicon" (deterministic, offline) or "llm" (Claude, lexicon fallback on error).
+    # "lexicon" (deterministic, offline), "llm" (Claude) or "sarvam"; LLMs fall back to lexicon on error.
     extractor: str = "lexicon"
     llm_model: str = "claude-haiku-5-5"
+    sarvam_llm_model: str = "sarvam-105b-conversations"
+    # "sarvam" = server STT/TTS for /call; anything else (or no key) = browser speech / text mode.
+    voice_provider: str = "mock"
+    tts_speaker: str = "priya"
+    # Bearer token the hosted Sarvam agent must send to /api/tools/*. Unset = open (local dev only).
+    tool_token: str | None = None  # Bulbul v3 female "Sevika" voice
+    sarvam_api_key: str | None = Field(default=None, validation_alias="SARVAM_API_KEY")
     sms_provider: str = "console"  # console | fast2sms | twilio
     # Fixed demo clock (YYYY-MM-DD). None = real date.
     demo_today: date | None = date(2026, 12, 10)

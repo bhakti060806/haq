@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -25,9 +27,14 @@ from haq.db.session import SessionLocal, get_db, init_db
 from haq.registry import sandbox_adapter as reg
 from haq.callbacks import day7 as day7_scheduler
 from haq.privacy.masking import mask_phone, normalize_phone
+from haq.api import tools
+from haq.triage import sevika
 from haq.triage.dialogue import Dialogue
-from haq.voice.providers import get_telephony
+from haq.voice.providers import get_speech, get_telephony
 
+log = logging.getLogger(__name__)
+
+MAX_AUDIO_B64 = 4_000_000  # ~3 MB per turn (about a minute of opus)
 OPERATOR_REF = "demo-vle"  # finale: single demo operator, no login
 PORTALS = [
     {"name": "SJSA SAS portal", "url": "https://sas.mahait.org"},
@@ -47,6 +54,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Haq API", lifespan=lifespan)
+app.include_router(tools.router)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -66,7 +74,9 @@ def make_dialogue(db: Session, phone: str | None, lang: str) -> Dialogue:
         rec = reg.find_by_ppo(db, ref)
         return (reg.facts(rec), rec) if rec else None
 
-    return Dialogue(lookup_phone=by_phone, lookup_ppo=by_ppo, lang=lang, caller_phone=phone)
+    # Sevika LLM acks only in live Sarvam mode; otherwise the fixed template ack.
+    return Dialogue(lookup_phone=by_phone, lookup_ppo=by_ppo, lang=lang, caller_phone=phone,
+                    ack=sevika.acknowledge if get_speech() else None)
 
 
 # ---------------------------------------------------------------- dashboard
@@ -237,24 +247,56 @@ def simulate(body: SimulateIn, db: Session = Depends(get_db)):
 
 @app.websocket("/demo/browser-call")
 async def browser_call(ws: WebSocket):
-    """Browser Mic mode (text transcripts from Web Speech/Sarvam STT in the page).
-    Protocol: {"type":"start","phone"?, "lang"?} then {"type":"utterance","text":...}."""
+    """Browser Mic mode. Protocol: {"type":"start","phone"?, "lang"?}, then per caller turn either
+    {"type":"utterance","text":...} (browser STT / typed) or {"type":"audio","mime":...,"data":base64}
+    (Sarvam STT). Replies carry haq_audio (base64 WAV) when Sarvam TTS is live, else null."""
     await ws.accept()
     db = SessionLocal()
     d: Dialogue | None = None
+    speech = get_speech()
+
+    async def reply(lines: list[str], **extra):
+        audio = None
+        if speech and lines:
+            try:
+                audio = await asyncio.to_thread(speech.synthesize, " ".join(lines), d.lang)
+            except Exception as exc:  # page falls back to browser speech
+                log.warning("Sarvam TTS failed (%s)", type(exc).__name__)
+        await ws.send_json({"haq_text": lines, "fsm_state": d.state, "haq_audio": audio, **extra})
+
     try:
         while True:
             msg = await ws.receive_json()
-            if msg.get("type") == "start":
+            kind = msg.get("type")
+            if kind == "start":
                 d = make_dialogue(db, msg.get("phone"), msg.get("lang", "mr"))
-                await ws.send_json({"haq_text": d.start(), "fsm_state": d.state})
-            elif msg.get("type") == "utterance" and d is not None and not d.done:
-                lines = d.hear(str(msg.get("text", ""))[:1000])
-                out = {"haq_text": lines, "fsm_state": d.state}
-                if d.done:
-                    t = cases.record_call(db, d.result, channel="BROWSER_MIC", phone=d.caller_phone)
-                    out["case_id"] = t.case_id
-                await ws.send_json(out)
+                await reply(d.start(), voice="sarvam" if speech else "browser")
+                continue
+            if d is None or d.done:
+                continue
+            extra = {}
+            if kind == "audio":
+                text = ""
+                data = str(msg.get("data", ""))
+                mime = str(msg.get("mime") or "audio/webm").split(";")[0]
+                if speech and data and len(data) <= MAX_AUDIO_B64 and mime.startswith("audio/"):
+                    try:
+                        audio = base64.b64decode(data, validate=True)
+                        text = await asyncio.to_thread(speech.transcribe, audio, d.lang, mime)
+                    except Exception as exc:  # bad base64, network, auth
+                        log.warning("Sarvam STT failed (%s)", type(exc).__name__)
+                if not text:  # don't advance the call on a failed/empty hearing
+                    await ws.send_json({"haq_text": [], "fsm_state": d.state, "haq_audio": None, "stt_error": True})
+                    continue
+                extra["caller_text"] = text
+            elif kind == "utterance":
+                text = str(msg.get("text", ""))[:1000]
+            else:
+                continue
+            lines = await asyncio.to_thread(d.hear, text)  # extractor/ack may call Sarvam
+            if d.done:
+                extra["case_id"] = cases.record_call(db, d.result, channel="BROWSER_MIC", phone=d.caller_phone).case_id
+            await reply(lines, **extra)
     except WebSocketDisconnect:
         pass
     finally:

@@ -44,11 +44,35 @@ def test_browser_call_ws(client):
         ws.send_json({"type": "start", "lang": "mr"})
         first = ws.receive_json()
         assert any("OTP" in x for x in first["haq_text"])
+        assert first["voice"] == "browser" and first["haq_audio"] is None
         ws.send_json({"type": "utterance", "text": "हो"})
         ws.receive_json()
         ws.send_json({"type": "utterance", "text": "415302"})
         last = ws.receive_json()
         assert last["fsm_state"] == "DONE" and last["case_id"].startswith("HQ-")
+
+
+def test_browser_call_audio_turns(client, monkeypatch):
+    class FakeSpeech:
+        def transcribe(self, audio, lang, mime):
+            if audio == b"bad":
+                raise RuntimeError("api down")
+            return "हो"
+
+        def synthesize(self, text, lang):
+            return "UklGRg=="
+
+    monkeypatch.setattr(main, "get_speech", FakeSpeech)
+    with client.websocket_connect("/demo/browser-call") as ws:
+        ws.send_json({"type": "start", "lang": "mr"})
+        first = ws.receive_json()
+        assert first["voice"] == "sarvam" and first["haq_audio"] == "UklGRg=="
+        ws.send_json({"type": "audio", "mime": "audio/webm;codecs=opus", "data": "YmFk"})  # b"bad"
+        err = ws.receive_json()
+        assert err["stt_error"] and err["fsm_state"] == first["fsm_state"]  # call did not advance
+        ws.send_json({"type": "audio", "mime": "audio/webm", "data": "AAAA"})
+        ok = ws.receive_json()
+        assert ok["caller_text"] == "हो" and ok["haq_text"]
 
 
 def test_unknown_case_404(client):

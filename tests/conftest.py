@@ -1,6 +1,13 @@
 from __future__ import annotations
 
+import os
+
 import pytest
+
+# Offline by default even if .env enables live Sarvam/Claude (env beats .env in pydantic-settings).
+os.environ["HAQ_VOICE_PROVIDER"] = "mock"
+os.environ["HAQ_EXTRACTOR"] = "lexicon"
+os.environ["HAQ_TOOL_TOKEN"] = ""  # tool endpoints open in tests; token path tested explicitly
 from sqlalchemy.orm import Session, sessionmaker
 
 from haq.db.seed import seed_registry

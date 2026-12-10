@@ -1,6 +1,10 @@
 """Pure, deterministic call dialogue FSM (no I/O; registry lookups injected).
 
 PRIVACY_GATE -> [IDENTIFY_PPO] -> (registry result | TRIAGE Q1..Q5) -> DONE
+
+Slots are re-extracted after every caller turn (the PPO turn included), so a caller who
+answers several questions at once skips the redundant ones. The optional `ack` hook (Sevika
+LLM phrasing) only prefixes a short acknowledgement to the next templated question.
 """
 from __future__ import annotations
 
@@ -68,6 +72,7 @@ class Dialogue:
     lang: str = "mr"
     caller_phone: str | None = None
     extractor_mode: str | None = None
+    ack: Callable[[str, str], str] | None = None  # (lang, redacted caller text) -> one short sentence
     state: str = "IDLE"
     privacy_mode: PrivacyMode = PrivacyMode.SMS_ONLY
     transcript: list[tuple[str, str]] = field(default_factory=list)
@@ -106,7 +111,7 @@ class Dialogue:
             self.answers.append((self._pending_q or "problem", text))
             if self._pending_q == "problem":
                 self.lang = detect_lang(text, self.lang)
-            return self._next_question()
+            return self._next_question(heard=text)
         return []
 
     def _on_privacy(self, text: str) -> list[str]:
@@ -126,6 +131,8 @@ class Dialogue:
             self.registry = hit
             return self._say(self._p("registry_found")) + self._after_registry()
         self.state = "TRIAGE"
+        if not ppo and text.strip():  # "no PPO, but my widow pension stopped 4 months ago..." still counts
+            self.answers.append(("ppo", text))
         return self._say(self._p("ppo_not_found")) + self._next_question()
 
     def _after_registry(self) -> list[str]:
@@ -136,11 +143,11 @@ class Dialogue:
         self.state = "TRIAGE"
         return self._next_question()
 
-    def _next_question(self) -> list[str]:
+    def _next_question(self, heard: str = "") -> list[str]:
         asked = {q for q, _ in self.answers}
         p = extract_profile(self.answers, self.extractor_mode) if self.answers else SymptomProfile()
         filled = {
-            "problem": False,
+            "problem": p.scheme is not None,
             "stalled": p.stalled_months is not None or bool(p.never_received),
             "bank": p.bank_raw is not None,
             "changes": p.recent_account_change is not None or bool(p.passbook_inactive_6m),
@@ -149,8 +156,14 @@ class Dialogue:
         for q in QUESTIONS:
             if q not in asked and not filled[q]:
                 self._pending_q = q
-                return self._say(self._p(f"q_{q}"))
+                return self._say(f"{self._ack(heard)} {self._p(f'q_{q}')}" if heard.strip() else self._p(f"q_{q}"))
         return self._finish()
+
+    def _ack(self, heard: str) -> str:
+        # Shared phone: never let generated text echo what the caller said.
+        if self.ack and self.privacy_mode is PrivacyMode.FULL:
+            return self.ack(self.lang, heard)
+        return self._p("ack")
 
     def _finish(self) -> list[str]:
         profile = extract_profile(self.answers, self.extractor_mode) if self.answers else SymptomProfile()
