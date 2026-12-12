@@ -14,7 +14,7 @@ import time
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -234,6 +234,7 @@ DEDUP_S = 30  # one missed call rings several times: only the first ring places 
 OUTBOUND_URL = "https://apps.sarvam.ai/api/outbounds/v1/orgs/{org}/workspaces/{ws}/outbounds"
 CALLER_KEYS = ("CallFrom", "From", "caller_phone", "from_number")
 _last_callback: dict[str, float] = {}  # +91 number -> monotonic time of last callback
+HANGUP_XML = "<Response><Hangup/></Response>"
 
 
 def india_e164(raw: str) -> str | None:
@@ -286,23 +287,34 @@ async def missed_call_callback(request: Request, background: BackgroundTasks,
     if token and not (hmac.compare_digest(data.get("token", ""), token)
                       or hmac.compare_digest(authorization or "", f"Bearer {token}")):
         raise HTTPException(401, "bad webhook token")
+    ctype = request.headers.get("content-type", "")
     if request.method == "POST":
         try:
-            ctype = request.headers.get("content-type", "")
             data |= dict(await request.form()) if "form" in ctype else (await request.json() or {})
         except Exception:
             pass  # empty or malformed body: fall back to query params
+    # Telephony providers (Vobiz/Exotel: query params or form posts) expect call-control XML;
+    # a JSON body or an explicit JSON Accept gets JSON.
+    wants_json = "json" in ctype or "application/json" in request.headers.get("accept", "")
+
+    def reply(status: str, caller: str | None = None):
+        if wants_json:
+            if status == "invalid_caller":
+                raise HTTPException(422, "caller is not an Indian mobile number")
+            return {"status": status, "caller": mask_phone(caller)}
+        return Response(content=HANGUP_XML, media_type="application/xml")  # end the ring; Haq calls back
+
     raw = next((str(data[k]) for k in CALLER_KEYS if data.get(k)), "")
     caller = india_e164(raw)
-    if caller is None:
-        raise HTTPException(422, "caller is not an Indian mobile number")
+    if caller is None:  # hidden / foreign caller id: hang up, nothing to call back
+        return reply("invalid_caller")
     now = time.monotonic()
     for num, at in list(_last_callback.items()):
         if now - at >= DEDUP_S:
             del _last_callback[num]
     if caller in _last_callback:
-        return {"status": "duplicate_ignored", "caller": mask_phone(caller)}
+        return reply("duplicate_ignored", caller)
     _last_callback[caller] = now
     set_call_active(True)  # stage orb lights up before Sarvam even dials
     background.add_task(sarvam_outbound, caller)
-    return {"status": "callback_queued", "caller": mask_phone(caller)}
+    return reply("callback_queued", caller)

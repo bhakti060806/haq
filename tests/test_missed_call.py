@@ -6,6 +6,7 @@ from haq.api import main, tools
 from haq.config import get_settings
 from haq.db import session as dbs
 
+JSON = {"Accept": "application/json"}
 CFG = {"sarvam_api_key": "key", "sarvam_org_id": "org1", "sarvam_workspace_id": "ws1",
        "sarvam_connection_id": "conn1", "agent_phone": "+918000000000"}
 
@@ -44,7 +45,7 @@ def test_india_e164_rejects_non_indian_mobiles(raw):
 
 
 def test_exotel_get_places_sarvam_callback(client, sent):
-    r = client.get("/api/webhook/missed-call", params={"CallFrom": "09876543210", "CallSid": "x"}).json()
+    r = client.get("/api/webhook/missed-call", params={"CallFrom": "09876543210", "CallSid": "x"}, headers=JSON).json()
     assert r == {"status": "callback_queued", "caller": "XXXXXX3210"}
     assert client.get("/api/call/status").json()["active"]  # stage lights up at once
     (call,) = sent
@@ -57,8 +58,8 @@ def test_exotel_get_places_sarvam_callback(client, sent):
     }
 
 
-@pytest.mark.parametrize("kw", [{"data": {"From": "+919123456789"}}, {"json": {"caller_phone": "9123456789"}},
-                                {"json": {"from_number": "919123456789"}}])
+@pytest.mark.parametrize("kw", [{"data": {"From": "+919123456789"}, "headers": JSON},
+                                {"json": {"caller_phone": "9123456789"}}, {"json": {"from_number": "919123456789"}}])
 def test_post_form_and_json(client, sent, kw):
     assert client.post("/api/webhook/missed-call", **kw).json()["status"] == "callback_queued"
     assert sent[0]["json"]["user_config"]["user_phone_number"] == "+919123456789"
@@ -68,16 +69,16 @@ def test_repeat_rings_within_30s_fire_one_callback(client, sent, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(tools.time, "monotonic", lambda: now[0])
     for _ in range(3):
-        r = client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210"}).json()
+        r = client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210"}, headers=JSON).json()
     assert r["status"] == "duplicate_ignored" and len(sent) == 1
-    assert client.get("/api/webhook/missed-call", params={"CallFrom": "9123456789"}).json()["status"] == "callback_queued"
+    assert client.get("/api/webhook/missed-call", params={"CallFrom": "9123456789"}, headers=JSON).json()["status"] == "callback_queued"
     now[0] += 31
-    assert client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210"}).json()["status"] == "callback_queued"
+    assert client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210"}, headers=JSON).json()["status"] == "callback_queued"
     assert len(sent) == 3
 
 
 def test_bad_caller_is_rejected(client, sent):
-    assert client.get("/api/webhook/missed-call").status_code == 422
+    assert client.get("/api/webhook/missed-call", headers=JSON).status_code == 422
     assert client.post("/api/webhook/missed-call", json={"From": "+14155550100"}).status_code == 422
     assert sent == []
 
@@ -95,5 +96,20 @@ def test_failed_or_unconfigured_outbound_clears_stage(client, sent, monkeypatch)
 def test_token_required_when_set(client, sent, monkeypatch):
     monkeypatch.setattr(get_settings(), "tool_token", "s3cret")
     assert client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210"}).status_code == 401
-    ok = client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210", "token": "s3cret"})
+    ok = client.get("/api/webhook/missed-call", params={"CallFrom": "9876543210", "token": "s3cret"}, headers=JSON)
     assert ok.json()["status"] == "callback_queued"
+
+
+@pytest.mark.parametrize("kw", [{"params": {"From": "9876543210"}}, {"data": {"From": "+919876543210"}}])
+def test_vobiz_gets_hangup_xml_and_callback_is_queued(client, sent, kw):
+    r = client.request("GET" if "params" in kw else "POST", "/api/webhook/missed-call", **kw)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/xml")
+    assert r.text == "<Response><Hangup/></Response>"
+    assert sent[0]["json"]["user_config"]["user_phone_number"] == "+919876543210"
+
+
+def test_vobiz_duplicate_and_hidden_caller_still_get_hangup_xml(client, sent):
+    for params in ({"From": "9876543210"}, {"From": "9876543210"}, {"From": "anonymous"}):
+        r = client.get("/api/webhook/missed-call", params=params)
+        assert r.status_code == 200 and r.text == "<Response><Hangup/></Response>"
+    assert len(sent) == 1
