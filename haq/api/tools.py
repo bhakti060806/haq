@@ -57,6 +57,11 @@ CALL_TTL_S = 180
 SLOTS = ("scheme", "stalled_months", "bank_name", "recent_account_change", "life_cert_months_ago")
 _call_started: float | None = None
 _triage: dict = {}
+# The number a missed-call callback is dialling. The agent's caller_phone variable is fixed
+# (its console default), so tools fall back to this to send the ticket + SMS to the real caller.
+# Kept apart from _triage: the on-start hook restarts the tracker but must not drop it.
+_callback_phone: str | None = None
+AGENT_DEFAULT_PHONE = "8999254945"  # caller_phone default stored on the Haq-Sevika agent
 
 
 def _reset_triage() -> None:
@@ -82,14 +87,16 @@ def _touch() -> None:
 
 
 def reset_demo() -> None:
+    global _callback_phone
     set_call_active(False)
     _reset_triage()
+    _callback_phone = None
 
 
 def call_status() -> dict:
-    global _call_started
+    global _call_started, _callback_phone
     if _call_started is not None and time.monotonic() - _call_started > CALL_TTL_S:
-        _call_started = None
+        _call_started = _callback_phone = None  # a stale number must not claim the next call
     elapsed = int(time.monotonic() - _call_started) if _call_started is not None else 0
     return {"active": _call_started is not None, "elapsed_seconds": elapsed, **_triage,
             "slots_captured": list(_triage["slots_captured"])}
@@ -100,9 +107,10 @@ call_router = APIRouter(prefix="/api/call")
 
 @call_router.post("/active", dependencies=[Depends(require_tool_token)])
 def notify_call_connected():
-    """Sarvam `notify_call_connected` tool: flips the stage UI into the live-call view."""
+    """Sarvam `notify_call_connected` on-start hook: flips the stage UI into the live-call view.
+    caller_phone (token-protected, never on the public status) is the missed-call number, if any."""
     set_call_active(True)
-    return call_status()
+    return {**call_status(), "caller_phone": _callback_phone}
 
 
 @call_router.get("/status")
@@ -119,6 +127,15 @@ def _phone(raw: str | None) -> str | None:
         return normalize_phone(raw) if raw else None
     except (ValueError, TypeError):
         return None  # unparseable caller id: the case is still recorded, just without a callback number
+
+
+def _caller(raw: str | None) -> str | None:
+    """The agent's caller_phone, unless it is empty or the agent's fixed default while a
+    missed-call callback is live: then the number Haq actually dialled."""
+    p = _phone(raw)
+    if (p is None or p == AGENT_DEFAULT_PHONE) and _callback_phone:
+        return _phone(_callback_phone)
+    return p
 
 
 def _ppo(raw: str | None) -> str | None:
@@ -140,7 +157,9 @@ def _record(db: Session, profile: SymptomProfile, rec: RegistryBeneficiary | Non
     speech = _speak(lang, sevika.summary("mr", cause=pol["cause_mr"] if sure else None, **kw),
                     sevika.summary("hi", cause=pol["cause_hi"] if sure else None, **kw))
     cases.add_turn(db, t, "HAQ", speech["speak"])
+    global _callback_phone
     _triage["case_id"] = t.case_id
+    _callback_phone = None  # this caller has their ticket
     set_call_active(False)  # after commit: a poller that sees "inactive" will also see the ticket
     return {
         "status": "ticket_created",
@@ -189,7 +208,7 @@ def lookup_ppo(body: LookupIn, db: Session = Depends(get_db)):
         return {"status": "needs_symptoms", "found": True, "needs_symptoms": True,
                 **_speak(lang, f"{PROMPTS['mr']['registry_found']} काही सोपे प्रश्न विचारते.",
                          f"{PROMPTS['hi']['registry_found']} कुछ आसान सवाल पूछती हूँ.")}
-    return _record(db, SymptomProfile(), rec, body.privacy_confirmed, _phone(body.caller_phone), f"PPO {ppo}", lang)
+    return _record(db, SymptomProfile(), rec, body.privacy_confirmed, _caller(body.caller_phone), f"PPO {ppo}", lang)
 
 
 class SymptomsIn(BaseModel):
@@ -225,7 +244,7 @@ def diagnose_symptoms(body: SymptomsIn, db: Session = Depends(get_db)):
     ppo = _ppo(body.ppo_number)
     rec = reg.find_by_ppo(db, ppo) if ppo else None
     said = redact(" | ".join(t for _, t in turns))
-    return _record(db, p, rec, body.privacy_confirmed, _phone(body.caller_phone), said, body.language)
+    return _record(db, p, rec, body.privacy_confirmed, _caller(body.caller_phone), said, body.language)
 
 
 # ---------------------------------------------------------------- missed call → instant callback
@@ -254,7 +273,7 @@ def sarvam_outbound(to_e164: str) -> None:
     need = (s.sarvam_api_key, s.sarvam_org_id, s.sarvam_workspace_id, s.sarvam_connection_id, s.agent_phone)
     if not all(need):
         log.warning("Sarvam outbound not configured; no callback to %s", mask_phone(to_e164))
-        set_call_active(False)
+        reset_demo()
         return
     try:
         r = httpx.post(OUTBOUND_URL.format(org=s.sarvam_org_id, ws=s.sarvam_workspace_id), timeout=15,
@@ -270,7 +289,7 @@ def sarvam_outbound(to_e164: str) -> None:
         log.info("Sarvam callback placed to %s", mask_phone(to_e164))
     except Exception as exc:  # never log the number or key
         log.warning("Sarvam callback to %s failed (%s)", mask_phone(to_e164), type(exc).__name__)
-        set_call_active(False)  # don't leave the stage on a call that never happened
+        reset_demo()  # don't leave the stage (or the number) on a call that never happened
 
 
 webhook_router = APIRouter(prefix="/api/webhook")
@@ -314,7 +333,9 @@ async def missed_call_callback(request: Request, background: BackgroundTasks,
             del _last_callback[num]
     if caller in _last_callback:
         return reply("duplicate_ignored", caller)
+    global _callback_phone
     _last_callback[caller] = now
     set_call_active(True)  # stage orb lights up before Sarvam even dials
+    _callback_phone = caller
     background.add_task(sarvam_outbound, caller)
     return reply("callback_queued", caller)
