@@ -42,6 +42,8 @@ class Settings(BaseSettings):
     twilio_from: str | None = Field(default=None, validation_alias="TWILIO_FROM_NUMBER")
     # Fixed demo clock (YYYY-MM-DD). None = real date.
     demo_today: date | None = date(2026, 12, 10)
+    # Comma-separated browser origins allowed to call the API (add the Vercel dashboard URL in prod).
+    cors_origins: str = "http://localhost:3000"
 
     # Thresholds
     ood_threshold: float = 0.5

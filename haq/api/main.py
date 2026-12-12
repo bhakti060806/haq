@@ -57,7 +57,8 @@ app = FastAPI(title="Haq API", lifespan=lifespan)
 app.include_router(tools.router)
 app.include_router(tools.call_router)
 app.include_router(tools.webhook_router)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_methods=["*"], allow_headers=["*"],
+                   allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()])
 
 
 def _ticket(db: Session, case_id: str) -> Ticket:
