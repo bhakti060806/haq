@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     # Bearer token the hosted Sarvam agent must send to /api/tools/*. Unset = open (local dev only).
     tool_token: str | None = None  # Bulbul v3 female "Sevika" voice
     sarvam_api_key: str | None = Field(default=None, validation_alias="SARVAM_API_KEY")
+    # Missed-call → instant Sarvam outbound callback.
+    sarvam_org_id: str | None = Field(default=None, validation_alias="SARVAM_ORG_ID")
+    sarvam_workspace_id: str | None = Field(default=None, validation_alias="SARVAM_WORKSPACE_ID")
+    sarvam_connection_id: str | None = Field(default=None, validation_alias="SARVAM_CONNECTION_ID")
+    agent_phone: str | None = Field(default=None, validation_alias="HAQ_AGENT_PHONE")
+    sarvam_app_id: str = Field(default="Haq-Sevika--81e14c82-1cc4", validation_alias="SARVAM_APP_ID")
+    sarvam_app_version: int = Field(default=4, validation_alias="SARVAM_APP_VERSION")
     # mock (= console) records only; fast2sms / twilio also send for real, in the background.
     sms_provider: str = Field(default="mock", validation_alias=AliasChoices("SMS_PROVIDER", "HAQ_SMS_PROVIDER"))
     fast2sms_api_key: str | None = Field(default=None, validation_alias="FAST2SMS_API_KEY")

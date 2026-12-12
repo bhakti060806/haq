@@ -8,11 +8,13 @@ hedged wording, ticket ID and privacy masking stay under our control.
 from __future__ import annotations
 
 import hmac
+import logging
 import re
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -25,7 +27,7 @@ from haq.engine.types import Confidence, PrivacyMode, Scheme, SymptomProfile
 from haq.nlu.extractor import extract_profile
 from haq.nlu.ood import ood_score
 from haq.policy.lookup import rule_policy
-from haq.privacy.masking import normalize_phone
+from haq.privacy.masking import mask_phone, normalize_phone
 from haq.privacy.redact import normalize_digits, redact
 from haq.registry import sandbox_adapter as reg
 from haq.triage import sevika
@@ -40,6 +42,7 @@ def require_tool_token(authorization: str | None = Header(default=None)) -> None
         raise HTTPException(401, "bad tool token")
 
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/tools", dependencies=[Depends(require_tool_token)])
 CHANNEL = "SARVAM_AGENT"
 Lang = Literal["mr", "hi"]
@@ -223,3 +226,83 @@ def diagnose_symptoms(body: SymptomsIn, db: Session = Depends(get_db)):
     rec = reg.find_by_ppo(db, ppo) if ppo else None
     said = redact(" | ".join(t for _, t in turns))
     return _record(db, p, rec, body.privacy_confirmed, _phone(body.caller_phone), said, body.language)
+
+
+# ---------------------------------------------------------------- missed call → instant callback
+# The caller rings and hangs up (₹0 for them); Sarvam's agent dials straight back.
+DEDUP_S = 30  # one missed call rings several times: only the first ring places a callback
+OUTBOUND_URL = "https://apps.sarvam.ai/api/outbounds/v1/orgs/{org}/workspaces/{ws}/outbounds"
+CALLER_KEYS = ("CallFrom", "From", "caller_phone", "from_number")
+_last_callback: dict[str, float] = {}  # +91 number -> monotonic time of last callback
+
+
+def india_e164(raw: str) -> str | None:
+    """+91XXXXXXXXXX for an Indian mobile (10 digits, 0-prefixed or 91-prefixed), else None.
+    Never truncates a longer foreign number into a different Indian one."""
+    d = re.sub(r"\D", "", normalize_digits(raw))
+    if len(d) == 11 and d.startswith("0"):
+        d = d[1:]
+    elif len(d) == 12 and d.startswith("91"):
+        d = d[2:]
+    return f"+91{d}" if re.fullmatch(r"[6-9]\d{9}", d) else None
+
+
+def sarvam_outbound(to_e164: str) -> None:
+    """Background task: ask Sarvam to call the citizen back with the Haq-Sevika agent."""
+    s = get_settings()
+    need = (s.sarvam_api_key, s.sarvam_org_id, s.sarvam_workspace_id, s.sarvam_connection_id, s.agent_phone)
+    if not all(need):
+        log.warning("Sarvam outbound not configured; no callback to %s", mask_phone(to_e164))
+        set_call_active(False)
+        return
+    try:
+        r = httpx.post(OUTBOUND_URL.format(org=s.sarvam_org_id, ws=s.sarvam_workspace_id), timeout=15,
+                       headers={"X-API-Key": s.sarvam_api_key}, json={
+                           "app_config": {
+                               "app_id": s.sarvam_app_id, "app_version": s.sarvam_app_version,
+                               "connection_config": {"connection_id": s.sarvam_connection_id,
+                                                     "agent_phone_number": s.agent_phone},
+                           },
+                           "user_config": {"user_phone_number": to_e164},
+                       })
+        r.raise_for_status()
+        log.info("Sarvam callback placed to %s", mask_phone(to_e164))
+    except Exception as exc:  # never log the number or key
+        log.warning("Sarvam callback to %s failed (%s)", mask_phone(to_e164), type(exc).__name__)
+        set_call_active(False)  # don't leave the stage on a call that never happened
+
+
+webhook_router = APIRouter(prefix="/api/webhook")
+
+
+@webhook_router.api_route("/missed-call", methods=["GET", "POST"])
+async def missed_call_callback(request: Request, background: BackgroundTasks,
+                               authorization: str | None = Header(default=None)):
+    """Exotel (GET query params) or Twilio/Plivo (form or JSON POST). When HAQ_TOOL_TOKEN is set
+    the provider must send it as `?token=` (or a Bearer header): otherwise anyone could make
+    Haq dial any number."""
+    data: dict = dict(request.query_params)
+    token = get_settings().tool_token
+    if token and not (hmac.compare_digest(data.get("token", ""), token)
+                      or hmac.compare_digest(authorization or "", f"Bearer {token}")):
+        raise HTTPException(401, "bad webhook token")
+    if request.method == "POST":
+        try:
+            ctype = request.headers.get("content-type", "")
+            data |= dict(await request.form()) if "form" in ctype else (await request.json() or {})
+        except Exception:
+            pass  # empty or malformed body: fall back to query params
+    raw = next((str(data[k]) for k in CALLER_KEYS if data.get(k)), "")
+    caller = india_e164(raw)
+    if caller is None:
+        raise HTTPException(422, "caller is not an Indian mobile number")
+    now = time.monotonic()
+    for num, at in list(_last_callback.items()):
+        if now - at >= DEDUP_S:
+            del _last_callback[num]
+    if caller in _last_callback:
+        return {"status": "duplicate_ignored", "caller": mask_phone(caller)}
+    _last_callback[caller] = now
+    set_call_active(True)  # stage orb lights up before Sarvam even dials
+    background.add_task(sarvam_outbound, caller)
+    return {"status": "callback_queued", "caller": mask_phone(caller)}

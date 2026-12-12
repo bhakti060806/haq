@@ -56,6 +56,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Haq API", lifespan=lifespan)
 app.include_router(tools.router)
 app.include_router(tools.call_router)
+app.include_router(tools.webhook_router)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
 
 
