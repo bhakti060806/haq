@@ -23,7 +23,8 @@ from haq.db.models import (
     TranscriptTurn,
     utcnow,
 )
-from haq.engine.types import Destination, FailureMode, PrivacyMode
+from haq.engine.types import Destination, FailureMode, PrivacyMode, RuleId, Scheme
+from haq.policy.lookup import rule_policy
 from haq.privacy.masking import hash_phone, mask_phone
 from haq.privacy.redact import redact
 from haq.privacy.vault import open_phone, seal_phone
@@ -34,6 +35,7 @@ from haq.triage.dialogue import CallResult
 CASE_START = 1001
 OPEN_STATUSES = ("NEW", "SMS_SENT", "AT_COUNTER", "GRIEVANCE_FILED", "CSC_PRIORITY_ESCALATED")
 STATUSES = OPEN_STATUSES + ("VERIFIED_RESOLVED", "CLOSED_UNRESOLVED")
+FOLLOWUPS = ("PENDING", "CALLBACK_SCHEDULED", "RESOLVED")
 
 
 def _next_case_id(db: Session) -> str:
@@ -53,6 +55,14 @@ def ticket_row(t: Ticket) -> dict[str, Any]:
     return {
         "case_id": t.case_id,
         "phone_masked": t.phone_masked,
+        "ppo_ref": t.ppo_ref,
+        "privacy_mode": t.privacy_mode,
+        "beneficiary_name": t.beneficiary.display_alias if t.beneficiary else None,  # sandbox alias
+        "cause_en": rule_policy(RuleId(t.rule_id))["cause_en"],
+        "documents_mr": rule_policy(RuleId(t.rule_id))["documents_mr"].split(", "),
+        "documents_en": rule_policy(RuleId(t.rule_id))["documents_en"].split(", "),
+        "sms_slip": t.sms_slip,
+        "day7_followup": t.day7_followup,
         "resolution_source": t.resolution_source,
         "scheme": t.scheme,
         "stalled_months": t.stalled_months,
@@ -137,18 +147,16 @@ def record_call(
         resolution_source=dx.resolution_source.value, rule_id=dx.rule_id.value,
         failure_mode=dx.failure_mode.value, confidence=dx.confidence.value,
         destination=dx.destination.value, evidence_json=list(dx.evidence), gr_ref=dx.gr_ref,
-        day7_due_date=day7_date(created), status="NEW",
+        day7_due_date=day7_date(created), status="NEW", privacy_mode=result.privacy_mode.value,
     )
     db.add(t)
     db.flush()  # ticket row must exist before FK children
     db.add(Day7Callback(case_id=t.case_id, scheduled_for=t.day7_due_date))
     audit(db, "SYSTEM", "ticket.created", t.case_id, after=ticket_row_light(t))
 
-    from haq.engine.types import Scheme
-
-    slip = format_slip(
+    t.sms_slip = slip = format_slip(
         case_id=t.case_id, scheme=Scheme(scheme) if scheme else None, diagnosis=dx, created=created,
-        bank_name=bank, branch=branch, masked=result.privacy_mode is PrivacyMode.SMS_ONLY,
+        bank_name=bank, branch=branch, masked=result.privacy_mode is PrivacyMode.SMS_ONLY, lang=result.lang,
     )
     send_sms(db, t, "SLIP", slip)
     t.status = "SMS_SENT"
@@ -157,12 +165,26 @@ def record_call(
     return t
 
 
+def add_turn(db: Session, t: Ticket, speaker: str, text: str) -> None:
+    """Append a turn after the ticket exists (e.g. a spoken summary that quotes the ticket ID)."""
+    seq = db.scalar(select(func.count()).select_from(TranscriptTurn).where(TranscriptTurn.session_id == t.session_id))
+    db.add(TranscriptTurn(session_id=t.session_id, seq=seq or 0, speaker=speaker, text_redacted=redact(text)))
+    db.commit()
+
+
 def ticket_row_light(t: Ticket) -> dict[str, Any]:
     return {"rule_id": t.rule_id, "destination": t.destination, "confidence": t.confidence}
 
 
-def set_status(db: Session, t: Ticket, *, status: str | None, receipt_no: str | None, actor: str) -> Ticket:
-    before = {"status": t.status, "receipt": t.grievance_receipt_no}
+def set_status(db: Session, t: Ticket, *, status: str | None, receipt_no: str | None, actor: str,
+               followup: str | None = None) -> Ticket:
+    before = {"status": t.status, "receipt": t.grievance_receipt_no, "followup": t.day7_followup}
+    if followup:
+        if followup not in FOLLOWUPS:
+            raise ValueError(f"unknown follow-up {followup}")
+        t.day7_followup = followup
+        if followup == "RESOLVED" and not status:
+            status = "VERIFIED_RESOLVED"
     if status:
         if status not in STATUSES:
             raise ValueError(f"unknown status {status}")
@@ -172,7 +194,8 @@ def set_status(db: Session, t: Ticket, *, status: str | None, receipt_no: str | 
         t.status = "GRIEVANCE_FILED" if not status else t.status
         send_sms(db, t, "RECEIPT_CONFIRM",
                  f"HAQ | Case: {t.case_id}\nतुमची तक्रार नोंदवली आहे. पोच क्रमांक: {t.grievance_receipt_no}")
-    audit(db, actor, "ticket.updated", t.case_id, before, {"status": t.status, "receipt": t.grievance_receipt_no})
+    audit(db, actor, "ticket.updated", t.case_id, before,
+          {"status": t.status, "receipt": t.grievance_receipt_no, "followup": t.day7_followup})
     db.commit()
     events.publish("ticket.updated", ticket_row(t))
     return t
@@ -187,7 +210,7 @@ def run_day7(db: Session, t: Ticket, *, answer: str | None, trigger: str) -> Day
     cb.trigger, cb.completed_at = trigger, utcnow()
     before = {"status": t.status}
     if answer == "yes":
-        cb.outcome, t.status = "ARRIVED", "VERIFIED_RESOLVED"
+        cb.outcome, t.status, t.day7_followup = "ARRIVED", "VERIFIED_RESOLVED", "RESOLVED"
     elif answer == "no":
         cb.outcome = "NOT_ARRIVED"
         t.status = "CSC_PRIORITY_ESCALATED"

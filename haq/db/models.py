@@ -112,6 +112,10 @@ class Ticket(Base):
     evidence_json: Mapped[list] = mapped_column(JSON, default=list)
     gr_ref: Mapped[str | None] = mapped_column(String(160))
     grievance_receipt_no: Mapped[str | None] = mapped_column(String(40))
+    privacy_mode: Mapped[str] = mapped_column(String(10), default="SMS_ONLY")
+    sms_slip: Mapped[str | None] = mapped_column(Text)  # rendered 6-line slip, for the dashboard phone mirror
+    day7_followup: Mapped[str] = mapped_column(String(20), default="PENDING")
+    beneficiary: Mapped[RegistryBeneficiary | None] = relationship()
     day7_due_date: Mapped[date] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DATA_MODE_LABEL = "SJSA / PFMS Sandbox Adapter"
@@ -27,7 +27,12 @@ class Settings(BaseSettings):
     # Bearer token the hosted Sarvam agent must send to /api/tools/*. Unset = open (local dev only).
     tool_token: str | None = None  # Bulbul v3 female "Sevika" voice
     sarvam_api_key: str | None = Field(default=None, validation_alias="SARVAM_API_KEY")
-    sms_provider: str = "console"  # console | fast2sms | twilio
+    # mock (= console) records only; fast2sms / twilio also send for real, in the background.
+    sms_provider: str = Field(default="mock", validation_alias=AliasChoices("SMS_PROVIDER", "HAQ_SMS_PROVIDER"))
+    fast2sms_api_key: str | None = Field(default=None, validation_alias="FAST2SMS_API_KEY")
+    twilio_account_sid: str | None = Field(default=None, validation_alias="TWILIO_ACCOUNT_SID")
+    twilio_auth_token: str | None = Field(default=None, validation_alias="TWILIO_AUTH_TOKEN")
+    twilio_from: str | None = Field(default=None, validation_alias="TWILIO_FROM_NUMBER")
     # Fixed demo clock (YYYY-MM-DD). None = real date.
     demo_today: date | None = date(2026, 12, 10)
 

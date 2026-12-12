@@ -42,10 +42,10 @@ def test_golden(db, case):
     slip = db.query(SmsMessage).filter_by(case_id=t.case_id, kind="SLIP").one().body
     lines = slip.split("\n")
     assert len(lines) == 6
-    assert lines[0] == f"HAQ PENSION SLIP | Case: {t.case_id}"
-    assert lines[2].startswith("Shakya Karan:")
+    assert lines[0] == f"Case / प्रकरण: {t.case_id}"
+    assert lines[2].startswith("Reason / कारण:")
     if dx.rule_id.value != "RULE_05_OOD_ESCALATE":
-        assert "बहुधा" in lines[2]  # hedged, never "definitely"
+        assert ("बहुधा" if r.lang == "mr" else "शायद") in lines[2]  # hedged, never "definitely"
     for banned in exp.get("sms_must_not_contain", []):
         assert banned not in slip, banned
     assert not LONG_DIGITS.search(slip)

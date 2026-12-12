@@ -3,6 +3,14 @@ export const API = process.env.NEXT_PUBLIC_HAQ_API ?? "http://localhost:8000";
 export type Ticket = {
   case_id: string;
   phone_masked: string | null;
+  ppo_ref: string | null;
+  beneficiary_name: string | null;
+  cause_en: string;
+  documents_en: string[];
+  privacy_mode: "FULL" | "SMS_ONLY";
+  documents_mr: string[];
+  sms_slip: string | null;
+  day7_followup: Followup;
   resolution_source: "SANDBOX_REGISTRY_MATCH" | "SYMPTOM_TRIAGE_FALLBACK";
   scheme: string | null;
   stalled_months: number | null;
@@ -19,6 +27,23 @@ export type Ticket = {
   created_at: string;
 };
 
+export type Followup = "PENDING" | "CALLBACK_SCHEDULED" | "RESOLVED";
+
+export type Slot = "scheme" | "stalled_months" | "bank_name" | "recent_account_change" | "life_cert_months_ago";
+export type CallStatus = {
+  active: boolean;
+  elapsed_seconds: number;
+  step: "ppo_verify" | "symptom_triage" | null;
+  name_verified: boolean;
+  slots_captured: Slot[];
+  case_id: string | null;
+};
+export type TriggerKind = "no_ppo" | "ppo_match" | "ppo" | "dena" | "privacy";
+
+/** Value of slip line i ("Label / लेबल: value"); slips are 6 fixed lines. */
+export const slipValue = (t: Ticket, i: number) =>
+  t.sms_slip?.split("\n")[i]?.split(": ").slice(1).join(": ") || null;
+
 export type Metrics = {
   data_mode: string;
   total_triaged: number;
@@ -30,7 +55,6 @@ export type Cluster = { kind: "BANK_BRANCH" | "TALUKA"; key: string; open_cases:
 
 export type Detail = Ticket & {
   data_mode: string;
-  ppo_ref: string | null;
   evidence: string[];
   gr_ref: string | null;
   registry: Record<string, string | null> | null;
@@ -58,7 +82,7 @@ export const api = {
   clusters: () => j<Cluster[]>("/api/alerts/clusters"),
   portals: () => j<{ name: string; url: string }[]>("/api/portals"),
   detail: (id: string) => j<Detail>(`/api/tickets/${id}`),
-  patch: (id: string, body: { status?: string; grievance_receipt_no?: string }) =>
+  patch: (id: string, body: { status?: string; grievance_receipt_no?: string; day7_followup?: Followup }) =>
     j<Ticket>(`/api/tickets/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   grievance: (id: string) => j<{ text_mr: string; text_en: string }>(`/api/tickets/${id}/grievance`, { method: "POST" }),
   groundTruth: (id: string, verified_root_cause: string, notes: string) =>
@@ -66,6 +90,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ verified_root_cause, notes }),
     }),
+  callStatus: () => j<CallStatus>("/api/call/status"),
+  callActive: (active: boolean) =>
+    j<CallStatus>("/api/demo/call-active", { method: "POST", body: JSON.stringify({ active }) }),
+  reset: () => j<CallStatus>("/api/demo/reset", { method: "POST" }),
+  trigger: (kind: TriggerKind) => j<{ status: string; case_id?: string }>(`/api/demo/trigger/${kind}`, { method: "POST" }),
   day7: (id: string, answer: "yes" | "no" | null) =>
     j<{ outcome: string; ticket: Ticket }>(`/api/tickets/${id}/day7`, { method: "POST", body: JSON.stringify({ answer }) }),
 };

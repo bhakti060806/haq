@@ -55,6 +55,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Haq API", lifespan=lifespan)
 app.include_router(tools.router)
+app.include_router(tools.call_router)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -139,6 +140,7 @@ def ticket_detail(case_id: str, db: Session = Depends(get_db)):
 
 class TicketPatch(BaseModel):
     status: str | None = None
+    day7_followup: str | None = None
     grievance_receipt_no: str | None = Field(default=None, max_length=40)
 
 
@@ -146,7 +148,8 @@ class TicketPatch(BaseModel):
 def patch_ticket(case_id: str, body: TicketPatch, db: Session = Depends(get_db)):
     try:
         t = cases.set_status(db, _ticket(db, case_id), status=body.status,
-                             receipt_no=body.grievance_receipt_no, actor=f"OPERATOR:{OPERATOR_REF}")
+                             receipt_no=body.grievance_receipt_no, actor=f"OPERATOR:{OPERATOR_REF}",
+                             followup=body.day7_followup)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     return cases.ticket_row(t)
@@ -243,6 +246,41 @@ def simulate(body: SimulateIn, db: Session = Depends(get_db)):
     t = cases.record_call(db, d.result, channel="TEXT_SIM", phone=body.phone)
     return {"case_id": t.case_id, "transcript": [{"speaker": s, "text": x} for s, x in d.transcript],
             "ticket": cases.ticket_row(t)}
+
+
+DEMO_DENA = {"scheme": "SGNAY", "stalled_months": 4, "bank_name": "देना बँक", "recent_account_change": False,
+             "raw_summary": "विधवा पेन्शन चार महिने आली नाही"}
+
+
+@app.post("/api/demo/trigger/{kind}")
+def demo_trigger(kind: Literal["no_ppo", "ppo_match", "ppo", "dena", "privacy"], db: Session = Depends(get_db)):
+    """Stage backup: runs the same deterministic tool path the Sarvam agent uses.
+    no_ppo = caller has no PPO (symptom path); ppo_match = PPO found, name not yet confirmed;
+    ppo = caller confirmed the name."""
+    if kind == "no_ppo":
+        return tools.lookup_ppo(tools.LookupIn(ppo_number="none"), db)
+    if kind in ("ppo_match", "ppo"):
+        return tools.lookup_ppo(tools.LookupIn(ppo_number="408219", privacy_confirmed=True,
+                                               confirm_name=kind == "ppo"), db)
+    return tools.diagnose_symptoms(tools.SymptomsIn(**DEMO_DENA, privacy_confirmed=kind == "dena"), db)
+
+
+class CallToggle(BaseModel):
+    active: bool = True
+
+
+@app.post("/api/demo/call-active")
+def demo_call_active(body: CallToggle | None = None):
+    """Local fallback for the Start / End Live Call button (no token, like the demo triggers)."""
+    tools.set_call_active(body.active if body else True)
+    return tools.call_status()
+
+
+@app.post("/api/demo/reset")
+def demo_reset():
+    """New Demo: clear the live call and triage tracker so both stage panels start clean."""
+    tools.reset_demo()
+    return tools.call_status()
 
 
 @app.websocket("/demo/browser-call")
